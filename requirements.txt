@@ -1,0 +1,4 @@
+opencv-python>=4.8.0
+# MediaPipe is most reliable on Python 3.10/3.11; Python 3.14 may not expose the hand-tracking modules correctly.
+mediapipe>=0.10.0
+pyautogui>=0.9.54

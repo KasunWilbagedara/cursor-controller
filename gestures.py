@@ -42,10 +42,14 @@ class GestureRecognizer:
             mouse.move_cursor(index_tip[1], index_tip[2])
             
             pinch_dist = self.calculate_distance(index_tip, middle_tip)
-            if pinch_dist < config.CLICK_THRESHOLD and self.left_click_buffer == 0:
-                mouse.click("left")
-                self.left_click_buffer = config.DEBOUNCE_FRAMES
-                return "Left Click Triggered"
+            if pinch_dist < config.CLICK_THRESHOLD:
+                if self.left_click_buffer == 0:
+                    mouse.click("left")
+                    self.left_click_buffer = config.DEBOUNCE_FRAMES
+                    return "Left Click Triggered"
+                else:
+                    return "Left Click Debouncing"
+            return "Left Click Hover"
 
         # GESTURE 3: RIGHT CLICK (Thumb + Index + Middle Up + Pinched Close)
         elif fingers == [1, 1, 1, 0, 0]:
@@ -53,10 +57,14 @@ class GestureRecognizer:
             mouse.move_cursor(index_tip[1], index_tip[2])
             
             pinch_dist = self.calculate_distance(thumb_tip, middle_tip)
-            if pinch_dist < config.RIGHT_CLICK_THRESHOLD and self.right_click_buffer == 0:
-                mouse.click("right")
-                self.right_click_buffer = config.DEBOUNCE_FRAMES
-                return "Right Click Triggered"
+            if pinch_dist < config.RIGHT_CLICK_THRESHOLD:
+                if self.right_click_buffer == 0:
+                    mouse.click("right")
+                    self.right_click_buffer = config.DEBOUNCE_FRAMES
+                    return "Right Click Triggered"
+                else:
+                    return "Right Click Debouncing"
+            return "Right Click Hover"
 
         # GESTURE 4: DRAG & DROP ACTION (Fist Mode - All Folded)
         elif fingers == [0, 0, 0, 0, 0]:
@@ -79,5 +87,8 @@ class GestureRecognizer:
             elif middle_tip[2] > lower_scroll_boundary:
                 mouse.scroll("down")
                 return "Scrolling Down"
+            return "Scroll Standby"
 
+        # FALLBACK / DEFAULT STATE: Release drag safely and return idle status
+        mouse.stop_drag()
         return "Idle State"

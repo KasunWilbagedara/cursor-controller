@@ -3,12 +3,21 @@ import pyautogui
 # ==========================================
 # 📺 DISPLAY & HARDWARE RESOLUTIONS
 # ==========================================
-# Dynamically reads your actual monitor screen limits (e.g., 1920x1080)
-SCREEN_W, SCREEN_H = pyautogui.size()
+try:
+    # Dynamically reads your actual monitor screen limits (e.g., 1920x1080)
+    SCREEN_W, SCREEN_H = pyautogui.size()
+except Exception:
+    # Fallback to standard 1080p if resolution query fails
+    SCREEN_W, SCREEN_H = 1920, 1080
 
-# The capture resolution dimensions for your webcam feed
-# 640x480 is the optimal aspect ratio for fast machine learning processing
+# The capture resolution dimensions for your webcam feed (will be updated dynamically)
 CAM_W, CAM_H = 640, 480
+
+# Active area margin (in pixels) for more comfortable reach
+# Defines a bounding box in the camera feed that maps to the full monitor screen.
+# This prevents you from having to stretch your arm to the absolute edges of the camera view.
+MARGIN_X = 80
+MARGIN_Y = 60
 
 
 # ==========================================
@@ -27,7 +36,8 @@ ACCELERATION_MULTIPLIER = 1.5
 # 🧠 AI & GESTURE SYSTEM THRESHOLDS
 # ==========================================
 # Minimum confidence required for MediaPipe to consider a hand tracked
-CONFIDENCE = 0.7
+# Reduced slightly from 0.5 to 0.4 to improve detection under backlighting/low light
+CONFIDENCE = 0.4
 
 # Euclidean pixel distance thresholds to activate a "pinch/click" action
 CLICK_THRESHOLD = 35
