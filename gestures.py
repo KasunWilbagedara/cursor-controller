@@ -3,7 +3,7 @@ import config
 
 class GestureRecognizer:
     def __init__(self):
-        # Frame counters to act as click safety buffers (debouncing)
+        # Frame countdown buffers to stabilize actions and prevent click spamming
         self.left_click_buffer = 0
         self.right_click_buffer = 0
 
@@ -16,7 +16,7 @@ class GestureRecognizer:
         if len(lm_list) == 0:
             return "No Hand Detected"
 
-        # Count down our safety frames so clicks don't spam instantly
+        # Count down our safety frames so clicks don't register repeatedly
         if self.left_click_buffer > 0: self.left_click_buffer -= 1
         if self.right_click_buffer > 0: self.right_click_buffer -= 1
 
@@ -26,20 +26,45 @@ class GestureRecognizer:
         middle_tip = lm_list[12]
 
         # -------------------------------------------------------------
-        # STATE 1: CURSOR MOVEMENT (Only Index Finger Is Raised)
+        # ACTIONS MATRIX MAP
         # -------------------------------------------------------------
+
+        # GESTURE 1: CURSOR MOVEMENT (Only Index Finger Is Raised)
         if fingers == [0, 1, 0, 0, 0]:
             mouse.stop_drag()
-            # Send the index finger position to our physics engine
             mouse.move_cursor(index_tip[1], index_tip[2])
             return "Moving Cursor"
 
-        # -------------------------------------------------------------
-        # STATE 2: DRAG & DROP PREPARATION (Fist Mode - All Folded)
-        # -------------------------------------------------------------
+        # GESTURE 2: LEFT CLICK (Index + Middle Up + Pinched Close)
+        elif fingers == [0, 1, 1, 0, 0]:
+            mouse.stop_drag()
+            # Track pointer using your index finger location
+            mouse.move_cursor(index_tip[1], index_tip[2])
+            
+            # Check proximity between index and middle fingertips
+            pinch_dist = self.calculate_distance(index_tip, middle_tip)
+            if pinch_dist < config.CLICK_THRESHOLD and self.left_click_buffer == 0:
+                mouse.click("left")
+                self.left_click_buffer = config.DEBOUNCE_FRAMES  # Activate lock timer
+                return "Left Click Triggered"
+
+        # GESTURE 3: RIGHT CLICK (Thumb + Index + Middle Up + Pinched Close)
+        elif fingers == [1, 1, 1, 0, 0]:
+            mouse.stop_drag()
+            mouse.move_cursor(index_tip[1], index_tip[2])
+            
+            # Check proximity between thumb and middle fingertip
+            pinch_dist = self.calculate_distance(thumb_tip, middle_tip)
+            if pinch_dist < config.RIGHT_CLICK_THRESHOLD and self.right_click_buffer == 0:
+                mouse.click("right")
+                self.right_click_buffer = config.DEBOUNCE_FRAMES  # Activate lock timer
+                return "Right Click Triggered"
+
+        # GESTURE 4: DRAG & DROP ACTION (Fist Mode - All Folded)
         elif fingers == [0, 0, 0, 0, 0]:
-            # Use your palm center (wrist point 0) to control movement while dragging
+            # Use your palm center (wrist point 0) to drag items cleanly
             mouse.move_cursor(lm_list[0][1], lm_list[0][2])
-            return "Fist Detected (Ready to Drag)"
+            mouse.start_drag()
+            return "Dragging Items"
 
         return "Idle State"
