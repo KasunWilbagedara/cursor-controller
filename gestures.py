@@ -24,6 +24,7 @@ class GestureRecognizer:
         thumb_tip  = lm_list[4]
         index_tip  = lm_list[8]
         middle_tip = lm_list[12]
+        ring_tip   = lm_list[16]
 
         # -------------------------------------------------------------
         # ACTIONS MATRIX MAP
@@ -38,14 +39,12 @@ class GestureRecognizer:
         # GESTURE 2: LEFT CLICK (Index + Middle Up + Pinched Close)
         elif fingers == [0, 1, 1, 0, 0]:
             mouse.stop_drag()
-            # Track pointer using your index finger location
             mouse.move_cursor(index_tip[1], index_tip[2])
             
-            # Check proximity between index and middle fingertips
             pinch_dist = self.calculate_distance(index_tip, middle_tip)
             if pinch_dist < config.CLICK_THRESHOLD and self.left_click_buffer == 0:
                 mouse.click("left")
-                self.left_click_buffer = config.DEBOUNCE_FRAMES  # Activate lock timer
+                self.left_click_buffer = config.DEBOUNCE_FRAMES
                 return "Left Click Triggered"
 
         # GESTURE 3: RIGHT CLICK (Thumb + Index + Middle Up + Pinched Close)
@@ -53,18 +52,32 @@ class GestureRecognizer:
             mouse.stop_drag()
             mouse.move_cursor(index_tip[1], index_tip[2])
             
-            # Check proximity between thumb and middle fingertip
             pinch_dist = self.calculate_distance(thumb_tip, middle_tip)
             if pinch_dist < config.RIGHT_CLICK_THRESHOLD and self.right_click_buffer == 0:
                 mouse.click("right")
-                self.right_click_buffer = config.DEBOUNCE_FRAMES  # Activate lock timer
+                self.right_click_buffer = config.DEBOUNCE_FRAMES
                 return "Right Click Triggered"
 
         # GESTURE 4: DRAG & DROP ACTION (Fist Mode - All Folded)
         elif fingers == [0, 0, 0, 0, 0]:
-            # Use your palm center (wrist point 0) to drag items cleanly
             mouse.move_cursor(lm_list[0][1], lm_list[0][2])
             mouse.start_drag()
             return "Dragging Items"
+
+        # GESTURE 5: VARIABLE PAGE SCROLLING (Index + Middle + Ring Raised)
+        elif fingers == [0, 1, 1, 1, 0]:
+            mouse.stop_drag()
+            
+            # Read middle finger tip position relative to camera center height
+            # Higher up on the screen means lower Y values
+            upper_scroll_boundary = config.CAM_H / 2 - 40
+            lower_scroll_boundary = config.CAM_H / 2 + 40
+
+            if middle_tip[2] < upper_scroll_boundary:
+                mouse.scroll("up")
+                return "Scrolling Up"
+            elif middle_tip[2] > lower_scroll_boundary:
+                mouse.scroll("down")
+                return "Scrolling Down"
 
         return "Idle State"
