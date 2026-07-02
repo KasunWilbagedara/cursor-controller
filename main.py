@@ -105,16 +105,43 @@ import mediapipe as mp
 import pyautogui 
 import time
 import math
+from util import get_angle,get_distance
 
-
-
+#initilize mediapipe hands
 mp_hands=mp.solution.hands
 mp_drawing=mp.solutions.drawing_utils
 hands=mp_hands.Hands(max_num_hands=1,min_detection_confidence=0.7)
 screen_w,screen_h=pyautogui.size()
 print("\n hand mouse control.")
 prev_screen_y=0,0
+
+#start webcam
 cap=cv2.VideoCapture(0)
+
+#gesture time controls
+click_start_time=none
+click_time=[]
+click_cooldown=0.5
+scroll_mode=False
+freeze_cursor=False
+screenshot_cooldown=2
+
+screen_w,screen_h=pyautogui.size()
+print(/"n hand mouse controls")
+prev_screen_x,prev_screen_y=0,0
+
+last_screenshot_time=0
+
+
+
+
+
+
+
+
+
+
+
 if not cap.isopened():
     print("CRITICAL ERROR: Webcam device unavailable.")
     exit()
@@ -187,9 +214,13 @@ while True:
             pyautogui.scroll(-60)
             cv2.putText(frame,"scroll down",(10,90),cv2.FONT_HERSHEY_SIMPLEX,1,(0,0,255),2)
     
-
-
-    cv2.imshow("live video",frame)
+#screenshot
+        if sum(fingers)==0:
+            current_time=time.time()
+            if current_time-last_screenshot_time>screenshot_cooldown:
+                pyautogui.screenshot("screenshot_{int(current_time)}.png")
+                cv2.putText(frame,"Screnshot Taken!",(10,130),cv2.FONT_HERSHEY_SIMPLEX,1(255,255,0),2)
+                last_screenshot_time=current_timecv2.imshow("live video",frame)
     if cv2.waitKey(1) == ord("q"):
         break
     cap.release()
