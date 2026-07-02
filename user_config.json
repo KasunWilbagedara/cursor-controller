@@ -1,0 +1,9 @@
+{
+    "cam_index": 0,
+    "smoothing": 5.0,
+    "acceleration_multiplier": 1.5,
+    "click_threshold": 35.0,
+    "confidence": 0.4,
+    "show_preview": true,
+    "enable_tracking": false
+}
