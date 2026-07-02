@@ -1,43 +1,44 @@
 import cv2
 import numpy as np
 import config
+import os
+import urllib.request
 
-try:
-    from mediapipe.tasks import python as mp_python
-    from mediapipe.tasks.python import vision as mp_vision
-    MEDIAPIPE_AVAILABLE = True
-    MEDIAPIPE_IMPORT_ERROR = None
-except Exception as exc:
-    mp_python = None
-    mp_vision = None
-    MEDIAPIPE_AVAILABLE = False
-    MEDIAPIPE_IMPORT_ERROR = exc
-
+# Direct absolute imports to completely sidestep package attribute layout bugs
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision as mp_vision
 
 class HandTracker:
     def __init__(self):
         self.tip_ids = [4, 8, 12, 16, 20]
-        self.hands = None
         self.hand_label = "Left"
         self.landmarker = None
-        self.mediapipe_available = MEDIAPIPE_AVAILABLE
-
-        if self.mediapipe_available:
+        self.mediapipe_available = False
+        
+        # Define model file path
+        self.model_path = "hand_landmarker.task"
+        
+        # Auto-download the hand landmarker model if missing
+        if not os.path.exists(self.model_path):
+            print("Downloading hand_landmarker.task model file...")
             try:
-                options = mp_vision.HandLandmarkerOptions(
-                    base_options=mp_python.BaseOptions(model_asset_path="hand_landmarker.task"),
-                    running_mode=mp_vision.RunningMode.IMAGE,
-                    num_hands=1,
-                )
-                self.landmarker = mp_vision.HandLandmarker.create_from_options(options)
-                self.hands = self.landmarker
-            except Exception as exc:
-                self.mediapipe_available = False
-                self.mediapipe_import_error = exc
-                print(f"Warning: MediaPipe hand landmarker could not be initialized ({exc}). Hand tracking will be disabled.")
-        else:
-            self.mediapipe_import_error = MEDIAPIPE_IMPORT_ERROR
-            print(f"Warning: MediaPipe is unavailable ({self.mediapipe_import_error}). Hand tracking will be disabled.")
+                url = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+                urllib.request.urlretrieve(url, self.model_path)
+                print("Download completed successfully.")
+            except Exception as e:
+                print(f"Error downloading hand_landmarker.task: {e}")
+                return
+
+        try:
+            options = mp_vision.HandLandmarkerOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=self.model_path),
+                running_mode=mp_vision.RunningMode.IMAGE,
+                num_hands=1,
+            )
+            self.landmarker = mp_vision.HandLandmarker.create_from_options(options)
+            self.mediapipe_available = True
+        except Exception as e:
+            print(f"Warning: MediaPipe hand landmarker could not be initialized ({e}). Hand tracking will be disabled.")
 
     def _enhance_frame(self, frame):
         """Enhances the brightness and contrast using CLAHE to improve detection in low light/backlit scenes."""
@@ -55,14 +56,16 @@ class HandTracker:
         return rgb_enhanced
 
     def find_hands(self, frame):
+        """Processes the frame using MediaPipe and returns detection results."""
         if not self.mediapipe_available or self.landmarker is None:
             return None
-
+            
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         image = mp_vision.Image(image_format=mp_vision.ImageFormat.SRGB, data=np.asarray(rgb_frame))
         return self.landmarker.detect(image)
 
     def get_landmarks(self, frame, results):
+        """Extracts landmark coordinates and updates hand label classification."""
         lm_list = []
         self.hand_label = "Left"
 
@@ -71,6 +74,19 @@ class HandTracker:
 
         h, w, _ = frame.shape
         for idx, hand_lms in enumerate(results.hand_landmarks):
+            # Try automatic drawing first, fallback to manual if it fails
+            try:
+                mp_vision.drawing_utils.draw_landmarks(
+                    frame,
+                    hand_lms,
+                    mp_vision.HandLandmarksConnections.HAND_CONNECTIONS
+                )
+            except Exception as e:
+                for lm in hand_lms:
+                    cx, cy = int(lm.x * w), int(lm.y * h)
+                    cv2.circle(frame, (cx, cy), 5, (0, 255, 0), cv2.FILLED)
+            
+            # Populate landmark coordinates (id, cx, cy)
             for id, lm in enumerate(hand_lms):
                 cx, cy = int(lm.x * w), int(lm.y * h)
                 lm_list.append([id, cx, cy])
@@ -81,6 +97,7 @@ class HandTracker:
         return lm_list
 
     def fingers_up(self, lm_list):
+        """Determines which fingers are raised (1) or folded (0)."""
         fingers = []
         if len(lm_list) == 0:
             return [0, 0, 0, 0, 0]
