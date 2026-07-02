@@ -1,127 +1,146 @@
 import cv2
 import numpy as np
-import config
 import os
 import urllib.request
+import config
 
-# Direct absolute imports to completely sidestep package attribute layout bugs
+import mediapipe                                    # top-level: mediapipe.Image lives here
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 
+# ── Hand skeleton connections drawn with OpenCV ──────────────────────
+_CONNECTIONS = [
+    (0,1),(1,2),(2,3),(3,4),
+    (0,5),(5,6),(6,7),(7,8),
+    (5,9),(9,10),(10,11),(11,12),
+    (9,13),(13,14),(14,15),(15,16),
+    (13,17),(17,18),(18,19),(19,20),
+    (0,17),
+]
+_LINE_COLOR = (0, 200, 200)
+_DOT_COLOR  = (0, 255, 100)
+_TIP_COLOR  = (0, 100, 255)
+_TIP_IDS    = {4, 8, 12, 16, 20}
+
+
 class HandTracker:
     def __init__(self):
-        self.tip_ids = [4, 8, 12, 16, 20]
-        self.hand_label = "Left"
-        self.landmarker = None
+        self.tip_ids             = [4, 8, 12, 16, 20]
+        self.hand_label          = "Left"
+        self.landmarker          = None
         self.mediapipe_available = False
-        
-        # Define model file path
-        self.model_path = "hand_landmarker.task"
-        
-        # Auto-download the hand landmarker model if missing
-        if not os.path.exists(self.model_path):
-            print("Downloading hand_landmarker.task model file...")
+
+        model_path = "hand_landmarker.task"
+
+        if not os.path.exists(model_path):
+            print("Downloading hand_landmarker.task …")
             try:
-                url = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-                urllib.request.urlretrieve(url, self.model_path)
-                print("Download completed successfully.")
+                urllib.request.urlretrieve(
+                    "https://storage.googleapis.com/mediapipe-models/"
+                    "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+                    model_path,
+                )
+                print("Download complete.")
             except Exception as e:
-                print(f"Error downloading hand_landmarker.task: {e}")
+                print(f"Download failed: {e}")
                 return
 
         try:
-            options = mp_vision.HandLandmarkerOptions(
-                base_options=mp_python.BaseOptions(model_asset_path=self.model_path),
+            opts = mp_vision.HandLandmarkerOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=model_path),
                 running_mode=mp_vision.RunningMode.IMAGE,
                 num_hands=1,
+                min_hand_detection_confidence=0.2,
+                min_hand_presence_confidence=0.2,
+                min_tracking_confidence=0.2,
             )
-            self.landmarker = mp_vision.HandLandmarker.create_from_options(options)
+            self.landmarker = mp_vision.HandLandmarker.create_from_options(opts)
             self.mediapipe_available = True
+            print("HandLandmarker ready.")
         except Exception as e:
-            print(f"Warning: MediaPipe hand landmarker could not be initialized ({e}). Hand tracking will be disabled.")
+            print(f"HandLandmarker init failed: {e}")
 
-    def _enhance_frame(self, frame):
-        """Enhances the brightness and contrast using CLAHE to improve detection in low light/backlit scenes."""
-        # Convert BGR to LAB color space
-        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-        l, a, b = cv2.split(lab)
-        
-        # Apply Contrast Limited Adaptive Histogram Equalization (CLAHE) on L (Lightness) channel
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        l_eq = clahe.apply(l)
-        
-        # Merge back and convert to RGB (MediaPipe expects RGB)
-        lab_eq = cv2.merge((l_eq, a, b))
-        rgb_enhanced = cv2.cvtColor(lab_eq, cv2.COLOR_LAB2RGB)
-        return rgb_enhanced
-
-    def find_hands(self, frame):
-        """Processes the frame using MediaPipe and returns detection results."""
+    # ──────────────────────────────────────────────────────────────────
+    def find_hands(self, frame: np.ndarray):
+        """Run MediaPipe on a BGR frame. Returns HandLandmarkerResult or None."""
         if not self.mediapipe_available or self.landmarker is None:
             return None
-            
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        image = mp_vision.Image(image_format=mp_vision.ImageFormat.SRGB, data=np.asarray(rgb_frame))
-        return self.landmarker.detect(image)
 
-    def get_landmarks(self, frame, results):
-        """Extracts landmark coordinates and updates hand label classification."""
+        # Convert BGR → RGB and make contiguous uint8
+        rgb = np.ascontiguousarray(
+            cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), dtype=np.uint8
+        )
+
+        # *** FIX: mediapipe.Image lives at the TOP-LEVEL mediapipe module ***
+        mp_img = mediapipe.Image(
+            image_format=mediapipe.ImageFormat.SRGB,
+            data=rgb
+        )
+        return self.landmarker.detect(mp_img)
+
+    # ──────────────────────────────────────────────────────────────────
+    def get_landmarks(self, frame: np.ndarray, results) -> list:
+        """
+        Extract pixel coords, draw skeleton on frame, return
+        lm_list = [[id, cx, cy], …] for the first detected hand.
+        """
         lm_list = []
         self.hand_label = "Left"
 
-        if not results or not getattr(results, "hand_landmarks", None):
+        if results is None:
+            return lm_list
+        if not getattr(results, "hand_landmarks", None):
             return lm_list
 
-        h, w, _ = frame.shape
-        for idx, hand_lms in enumerate(results.hand_landmarks):
-            # Try automatic drawing first, fallback to manual if it fails
-            try:
-                mp_vision.drawing_utils.draw_landmarks(
-                    frame,
-                    hand_lms,
-                    mp_vision.HandLandmarksConnections.HAND_CONNECTIONS
-                )
-            except Exception as e:
-                for lm in hand_lms:
-                    cx, cy = int(lm.x * w), int(lm.y * h)
-                    cv2.circle(frame, (cx, cy), 5, (0, 255, 0), cv2.FILLED)
-            
-            # Populate landmark coordinates (id, cx, cy)
-            for id, lm in enumerate(hand_lms):
-                cx, cy = int(lm.x * w), int(lm.y * h)
-                lm_list.append([id, cx, cy])
+        h, w = frame.shape[:2]
 
+        for idx, hand_lms in enumerate(results.hand_landmarks):
+            pts = {}
+            for i, lm in enumerate(hand_lms):
+                cx = int(lm.x * w)
+                cy = int(lm.y * h)
+                pts[i] = (cx, cy)
+                lm_list.append([i, cx, cy])
+
+            # Draw skeleton lines
+            for (a, b) in _CONNECTIONS:
+                if a in pts and b in pts:
+                    cv2.line(frame, pts[a], pts[b], _LINE_COLOR, 2, cv2.LINE_AA)
+
+            # Draw landmark dots
+            for i, (cx, cy) in pts.items():
+                color  = _TIP_COLOR if i in _TIP_IDS else _DOT_COLOR
+                radius = 7 if i in _TIP_IDS else 4
+                cv2.circle(frame, (cx, cy), radius, color, cv2.FILLED)
+                cv2.circle(frame, (cx, cy), radius, (255, 255, 255), 1)
+
+            # Handedness
             if results.handedness and idx < len(results.handedness):
                 self.hand_label = results.handedness[idx][0].category_name
 
+            break  # only first hand
+
         return lm_list
 
-    def fingers_up(self, lm_list):
-        """Determines which fingers are raised (1) or folded (0)."""
-        fingers = []
-        if len(lm_list) == 0:
+    # ──────────────────────────────────────────────────────────────────
+    def fingers_up(self, lm_list: list) -> list:
+        """Return [Thumb, Index, Middle, Ring, Pinky] 1=up 0=folded."""
+        if len(lm_list) < 21:
             return [0, 0, 0, 0, 0]
 
-        # Evaluate Thumb
-        # "Left" hand label in MediaPipe (physical Right hand due to mirrored camera frame)
-        # points the thumb to the right (x increases).
-        # "Right" hand label in MediaPipe (physical Left hand) points the thumb to the left (x decreases).
-        if self.hand_label == "Left":
-            if lm_list[self.tip_ids[0]][1] > lm_list[self.tip_ids[0] - 1][1]:
-                fingers.append(1)
-            else:
-                fingers.append(0)
-        else:
-            if lm_list[self.tip_ids[0]][1] < lm_list[self.tip_ids[0] - 1][1]:
-                fingers.append(1)
-            else:
-                fingers.append(0)
+        fingers = []
 
-        # Evaluate remaining 4 fingers (Index, Middle, Ring, Pinky)
-        for id in range(1, 5):
-            if lm_list[self.tip_ids[id]][2] < lm_list[self.tip_ids[id] - 2][2]:
-                fingers.append(1)
-            else:
-                fingers.append(0)
+        # Thumb (x-axis comparison depends on handedness)
+        t_tip  = lm_list[4][1]
+        t_prev = lm_list[3][1]
+        if self.hand_label == "Left":
+            fingers.append(1 if t_tip > t_prev else 0)
+        else:
+            fingers.append(1 if t_tip < t_prev else 0)
+
+        # 4 fingers (y-axis: tip above second-knuckle = raised)
+        for i in range(1, 5):
+            tip_id = self.tip_ids[i]
+            fingers.append(1 if lm_list[tip_id][2] < lm_list[tip_id - 2][2] else 0)
 
         return fingers
