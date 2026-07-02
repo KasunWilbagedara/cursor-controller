@@ -1,65 +1,77 @@
 import pyautogui
 import math
 import config
+from collections import deque
 
-# Disable PyAutoGUI fail-safe corner crash protocol to prevent sudden script crashes
 pyautogui.FAILSAFE = False
+pyautogui.PAUSE    = 0
 
-# Set PyAutoGUI delay to 0 for instantaneous response times (essential for fluid mouse movement)
-pyautogui.PAUSE = 0
+# ── Smoothing constants ────────────────────────────────────────────
+_HISTORY  = 10    # weighted-average window (more = smoother, slight lag)
+_MIN_MOVE = 1.5   # px – don't move OS cursor for sub-pixel jitter
+
 
 class MouseController:
     def __init__(self):
-        # Tracking history variables required for mathematical smoothing (Lerp)
-        self.prev_x, self.prev_y = 0, 0
-        self.curr_x, self.curr_y = 0, 0
-        
-        # Operational state flag
+        self._hx         = deque(maxlen=_HISTORY)
+        self._hy         = deque(maxlen=_HISTORY)
+        self.curr_x      = 0.0
+        self.curr_y      = 0.0
         self.is_dragging = False
 
-    def move_cursor(self, cx, cy):
+    # ── coordinate mapping ────────────────────────────────────────
+    def _to_screen(self, cx: float, cy: float):
+        cx = max(config.MARGIN_X, min(config.CAM_W - config.MARGIN_X, cx))
+        cy = max(config.MARGIN_Y, min(config.CAM_H - config.MARGIN_Y, cy))
+        aw = config.CAM_W - 2 * config.MARGIN_X
+        ah = config.CAM_H - 2 * config.MARGIN_Y
+        sx = ((cx - config.MARGIN_X) / aw) * config.SCREEN_W
+        sy = ((cy - config.MARGIN_Y) / ah) * config.SCREEN_H
+        return sx, sy
+
+    # ── smoothed movement ─────────────────────────────────────────
+    def move_cursor(self, cx: float, cy: float):
         """
-        Translates camera frame pixels to monitor screen coordinates 
-        using a Lerp formula and dynamic velocity acceleration curves.
+        Two-stage smoothing pipeline:
+          Stage 1 — Weighted moving average over _HISTORY frames.
+                    Newest gets weight _HISTORY, oldest gets weight 1.
+                    Kills per-frame landmark jitter from MediaPipe.
+          Stage 2 — Exponential moving average (EMA) toward that target.
+                    Controls lag vs responsiveness (tuned by SMOOTHING slider).
+        History is NEVER cleared on gesture changes so there are no jumps.
         """
-        # 1. Map the webcam coordinates proportionally to your monitor size with comfortable margins.
-        # Clamp camera coordinates to the active zone margin first
-        clamped_x = max(config.MARGIN_X, min(config.CAM_W - config.MARGIN_X, cx))
-        clamped_y = max(config.MARGIN_Y, min(config.CAM_H - config.MARGIN_Y, cy))
-        
-        # Linearly map the active zone to the full screen resolution
-        active_w = config.CAM_W - (2 * config.MARGIN_X)
-        active_h = config.CAM_H - (2 * config.MARGIN_Y)
-        
-        screen_x = ((clamped_x - config.MARGIN_X) / active_w) * config.SCREEN_W
-        screen_y = ((clamped_y - config.MARGIN_Y) / active_h) * config.SCREEN_H
+        sx, sy = self._to_screen(cx, cy)
 
-        # 2. Calculate the physical distance moved since the last frame (Velocity)
-        velocity = math.hypot(screen_x - self.prev_x, screen_y - self.prev_y)
-        
-        # 3. Determine if the hand is moving fast enough to trigger acceleration boost
-        if velocity > 15:  # Movement threshold in pixels
-            travel_multiplier = config.ACCELERATION_MULTIPLIER
-        else:
-            travel_multiplier = 1.0  # Precision targeting mode
+        self._hx.append(sx)
+        self._hy.append(sy)
 
-        # 4. Apply Linear Interpolation to the STEP DELTA (screen_x - prev_x) with velocity scaling
-        # (This avoids the rubber-banding / overshooting bug in absolute scaling)
-        self.curr_x = self.prev_x + ((screen_x - self.prev_x) * travel_multiplier) / config.SMOOTHING
-        self.curr_y = self.prev_y + ((screen_y - self.prev_y) * travel_multiplier) / config.SMOOTHING
+        n       = len(self._hx)
+        # Linear weights [1, 2, … n] — recent frames count more
+        w_sum   = n * (n + 1) // 2
+        target_x = sum((i + 1) * x for i, x in enumerate(self._hx)) / w_sum
+        target_y = sum((i + 1) * y for i, y in enumerate(self._hy)) / w_sum
 
-        # 5. Constrain coordinates safely inside physical hardware display boundaries
-        self.curr_x = max(0, min(config.SCREEN_W - 1, self.curr_x))
-        self.curr_y = max(0, min(config.SCREEN_H - 1, self.curr_y))
+        # EMA alpha: SMOOTHING=5 → α≈0.20 | SMOOTHING=12 → α≈0.083
+        alpha = 1.0 / max(1.0, config.SMOOTHING)
 
-        # 6. Command the OS hardware cursor to move
-        pyautogui.moveTo(int(self.curr_x), int(self.curr_y))
+        # Mild acceleration for large movements only (cap at 2× to avoid jumps)
+        dist = math.hypot(target_x - self.curr_x, target_y - self.curr_y)
+        if dist > 30:
+            alpha = min(alpha * min(config.ACCELERATION_MULTIPLIER, 2.0), 1.0)
 
-        # 7. Update history for the next frame processing loop
-        self.prev_x, self.prev_y = self.curr_x, self.curr_y
+        self.curr_x += (target_x - self.curr_x) * alpha
+        self.curr_y += (target_y - self.curr_y) * alpha
 
-    def click(self, button_type="left"):
-        pyautogui.click(button=button_type)
+        self.curr_x = max(0.0, min(float(config.SCREEN_W - 1), self.curr_x))
+        self.curr_y = max(0.0, min(float(config.SCREEN_H  - 1), self.curr_y))
+
+        # Sub-pixel dead-zone: skip moveTo if change is too tiny
+        if dist >= _MIN_MOVE:
+            pyautogui.moveTo(int(self.curr_x), int(self.curr_y))
+
+    # ── actions ───────────────────────────────────────────────────
+    def click(self, button: str = "left"):
+        pyautogui.click(button=button)
 
     def start_drag(self):
         if not self.is_dragging:
@@ -71,8 +83,7 @@ class MouseController:
             pyautogui.mouseUp()
             self.is_dragging = False
 
-    def scroll(self, direction):
-        if direction == "up":
-            pyautogui.scroll(120)
-        elif direction == "down":
-            pyautogui.scroll(-120)
+    def scroll(self, amount: float):
+        ticks = int(amount)
+        if ticks != 0:
+            pyautogui.scroll(ticks)
