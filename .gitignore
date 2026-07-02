@@ -6,3 +6,4 @@ __pycache__/
 *.log
 
 gesture_env/
+hand_landmarker.task
